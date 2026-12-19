@@ -33,7 +33,7 @@ Never give medical, legal or financial advice. If nothing actionable was said, r
         })
       }
     );
-    if (!r.ok) return res.status(502).json({ error: 'busy' });
+        if (!r.ok) { console.error('Gemini error', r.status, await r.text()); return res.status(502).json({ error: 'busy' }); }
     const data = await r.json();
     const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     const out = JSON.parse(raw);
