@@ -40,6 +40,7 @@ const btn = document.getElementById('talk');
 const statusEl = document.getElementById('status');
 const out = document.getElementById('out');
 let rec, chunks = [], stream, timer;
+const state = { items: [], to_text: [] };
 
 const SAMPLE = {
   items: [
@@ -92,21 +93,29 @@ function render(d) {
     if (rows.length) { card(label, rows); any = true; }
   });
   if (d.to_text.length) { card('Who to text', d.to_text.map(t => t.person + ': ' + t.about)); any = true; }
-  statusEl.textContent = any ? '' : 'I could not find anything to do in that. Try again?';
+  if (!any) statusEl.textContent = 'I could not find anything to do in that. Try again?';
 }
 
 async function send(payload) {
   statusEl.textContent = 'Mapping your day...';
-  out.innerHTML = '';
   try {
     const r = await fetch('/api/digest', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
     });
     if (!r.ok) throw new Error('busy');
-    render(await r.json());
+    const d = await r.json();
+    const added = d.items.length + d.to_text.length;
+    state.items.push(...d.items);
+    state.to_text.push(...d.to_text);
+    statusEl.textContent = added ? '' : 'Nothing new to add from that. Try again?';
+    render(state);
   } catch (e) {
-    statusEl.textContent = 'The AI is busy right now. Here is a sample of what you would get:';
-    render(SAMPLE);
+    if (state.items.length || state.to_text.length) {
+      statusEl.textContent = 'The AI is busy right now. Your list is safe, try again in a moment.';
+    } else {
+      render(SAMPLE);
+      statusEl.textContent = 'The AI is busy right now. Here is a sample of what you would get:';
+    }
   }
 }
 
