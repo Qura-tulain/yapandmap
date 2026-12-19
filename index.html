@@ -1,1 +1,68 @@
-<h1>Yap & Map</h1>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Yap & Map</title>
+<style>
+  :root { --bg:#12100e; --ink:#f3e9d8; --gold:#d9a95b; --mute:#8d8374; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink);
+    font-family:Georgia,serif; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:24px; padding:24px; text-align:center; }
+  h1 { font-weight:400; margin:0; font-size:2rem; }
+  p { color:var(--mute); margin:0; }
+  #talk { width:160px; height:160px; border-radius:50%; border:2px solid var(--gold);
+    background:transparent; color:var(--gold); font:inherit; font-size:1rem;
+    touch-action:none; user-select:none; -webkit-user-select:none;
+    transition:transform .2s, background .2s; }
+  #talk.rec { background:var(--gold); color:var(--bg); transform:scale(1.08); }
+  audio { max-width:100%; }
+</style>
+</head>
+<body>
+  <h1>Yap &amp; Map</h1>
+  <p>Hold the button and say everything on your mind.</p>
+  <button id="talk">Hold to yap</button>
+  <p id="status"></p>
+  <audio id="player" controls hidden></audio>
+
+<script>
+const btn = document.getElementById('talk');
+const statusEl = document.getElementById('status');
+const player = document.getElementById('player');
+let rec, chunks = [], stream;
+
+async function start() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    statusEl.textContent = 'Microphone is blocked. Allow it in your browser settings.';
+    return;
+  }
+  rec = new MediaRecorder(stream);
+  chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = () => {
+    const blob = new Blob(chunks, { type: rec.mimeType });
+    player.src = URL.createObjectURL(blob);
+    player.hidden = false;
+    statusEl.textContent = 'Got it (' + Math.round(blob.size / 1024) + ' KB)';
+    stream.getTracks().forEach(t => t.stop());
+  };
+  rec.start();
+  btn.classList.add('rec');
+  statusEl.textContent = 'Listening...';
+}
+
+function stop() {
+  if (rec && rec.state === 'recording') rec.stop();
+  btn.classList.remove('rec');
+}
+
+btn.addEventListener('pointerdown', start);
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
+btn.addEventListener('contextmenu', e => e.preventDefault());
+</script>
+</body>
+</html>
