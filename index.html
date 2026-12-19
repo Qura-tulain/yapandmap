@@ -17,12 +17,20 @@
     touch-action:none; user-select:none; -webkit-user-select:none;
     transition:transform .2s, background .2s; }
   #talk.rec { background:var(--gold); color:var(--bg); transform:scale(1.08); }
-  button.link { background:none; border:0; color:var(--gold); font:inherit; text-decoration:underline; }
+  button.link { background:none; border:0; color:var(--gold); font:inherit; text-decoration:underline; padding:6px; }
   #out { width:100%; max-width:420px; text-align:left; display:flex; flex-direction:column; gap:14px; }
   .card { background:var(--card); border-radius:12px; padding:14px 16px; }
   .card h2 { margin:0 0 8px; font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); font-weight:400; }
-  .card li { margin:6px 0; }
-  ul { margin:0; padding-left:18px; }
+  ul { margin:0; padding:0; list-style:none; }
+  .card li { margin:8px 0; display:flex; gap:12px; align-items:flex-start; }
+  .tick { background:none; border:0; color:var(--gold); font-size:1.3rem; line-height:1; padding:2px 4px; min-width:32px; min-height:32px; }
+  .done { opacity:.45; text-decoration:line-through; }
+  #close { border:1px solid var(--gold); background:transparent; color:var(--gold); font:inherit;
+    border-radius:999px; padding:12px 28px; }
+  #night { position:fixed; inset:0; background:var(--bg); display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:16px; padding:32px; text-align:center; z-index:10; }
+  #night[hidden] { display:none; }
+  #night h2 { font-weight:400; font-size:2rem; margin:0; }
   small { color:var(--mute); }
 </style>
 </head>
@@ -33,12 +41,23 @@
   <button class="link" id="sample">or try a sample ramble</button>
   <p id="status"></p>
   <div id="out"></div>
+  <button id="close" hidden>Close the day</button>
   <small>Your voice goes to Google's AI to make the list. Please don't say anything sensitive.</small>
 
+  <div id="night" hidden>
+    <h2>Day closed.</h2>
+    <p id="nightCount"></p>
+    <p id="nightLine"></p>
+    <button class="link" id="reopen">reopen</button>
+  </div>
+
 <script>
+const GOODNIGHT_LINE = 'Goodnight.'; // replace with your own line
 const btn = document.getElementById('talk');
 const statusEl = document.getElementById('status');
 const out = document.getElementById('out');
+const closeBtn = document.getElementById('close');
+const night = document.getElementById('night');
 let rec, chunks = [], stream, timer;
 const state = { items: [], to_text: [] };
 
@@ -76,23 +95,40 @@ async function toWav(blob) {
   return buf;
 }
 
-function card(title, rows) {
+function card(title, entries, interactive) {
   const c = document.createElement('div'); c.className = 'card';
   const h = document.createElement('h2'); h.textContent = title; c.appendChild(h);
   const ul = document.createElement('ul');
-  rows.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+  entries.forEach(({ text, ref }) => {
+    const li = document.createElement('li');
+    if (interactive) {
+      const b = document.createElement('button');
+      b.className = 'tick';
+      b.textContent = ref.done ? '●' : '○';
+      b.setAttribute('aria-label', ref.done ? 'Mark as not done' : 'Mark as done');
+      b.onclick = () => { ref.done = !ref.done; render(state, true); };
+      li.appendChild(b);
+    }
+    const s = document.createElement('span'); s.textContent = text;
+    if (interactive && ref.done) s.className = 'done';
+    li.appendChild(s); ul.appendChild(li);
+  });
   c.appendChild(ul); out.appendChild(c);
 }
 
-function render(d) {
+function render(d, interactive = true) {
   out.innerHTML = '';
   const groups = [['Urgent', 'urgent'], ['Important', 'important'], ['Later', 'later']];
   let any = false;
   groups.forEach(([label, key]) => {
-    const rows = d.items.filter(i => i.priority === key).map(i => i.task);
-    if (rows.length) { card(label, rows); any = true; }
+    const entries = d.items.filter(i => i.priority === key).map(i => ({ text: i.task, ref: i }));
+    if (entries.length) { card(label, entries, interactive); any = true; }
   });
-  if (d.to_text.length) { card('Who to text', d.to_text.map(t => t.person + ': ' + t.about)); any = true; }
+  if (d.to_text.length) {
+    card('Who to text', d.to_text.map(t => ({ text: t.person + ': ' + t.about, ref: t })), interactive);
+    any = true;
+  }
+  closeBtn.hidden = !(interactive && any);
   if (!any) statusEl.textContent = 'I could not find anything to do in that. Try again?';
 }
 
@@ -105,18 +141,44 @@ async function send(payload) {
     if (!r.ok) throw new Error('busy');
     const d = await r.json();
     const added = d.items.length + d.to_text.length;
-    state.items.push(...d.items);
-    state.to_text.push(...d.to_text);
+    state.items.push(...d.items.map(i => ({ ...i, done: false })));
+    state.to_text.push(...d.to_text.map(t => ({ ...t, done: false })));
     statusEl.textContent = added ? '' : 'Nothing new to add from that. Try again?';
-    render(state);
+    render(state, true);
   } catch (e) {
     if (state.items.length || state.to_text.length) {
       statusEl.textContent = 'The AI is busy right now. Your list is safe, try again in a moment.';
     } else {
-      render(SAMPLE);
+      render(SAMPLE, false);
       statusEl.textContent = 'The AI is busy right now. Here is a sample of what you would get:';
     }
   }
+}
+
+function closeDay() {
+  const left = {
+    items: state.items.filter(i => !i.done).map(i => ({ task: i.task, priority: i.priority })),
+    to_text: state.to_text.filter(t => !t.done).map(t => ({ person: t.person, about: t.about }))
+  };
+  const done = state.items.filter(i => i.done).length + state.to_text.filter(t => t.done).length;
+  const n = left.items.length + left.to_text.length;
+  try { localStorage.setItem('yapmap_carry', JSON.stringify(left)); } catch (e) {}
+  document.getElementById('nightCount').textContent =
+    n ? done + ' done. ' + n + ' waiting for tomorrow.' : done + ' done. Nothing left.';
+  document.getElementById('nightLine').textContent = GOODNIGHT_LINE;
+  night.hidden = false;
+}
+
+function loadCarry() {
+  try {
+    const c = JSON.parse(localStorage.getItem('yapmap_carry') || 'null');
+    if (c && ((c.items && c.items.length) || (c.to_text && c.to_text.length))) {
+      state.items = (c.items || []).map(i => ({ ...i, done: false }));
+      state.to_text = (c.to_text || []).map(t => ({ ...t, done: false }));
+      statusEl.textContent = 'Left over from last time. Tick what you did.';
+      render(state, true);
+    }
+  } catch (e) {}
 }
 
 async function start() {
@@ -142,7 +204,10 @@ function stop() {
 btn.addEventListener('pointerdown', start);
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
 btn.addEventListener('contextmenu', e => e.preventDefault());
-document.getElementById('sample').addEventListener('click', () => { statusEl.textContent = ''; render(SAMPLE); });
+document.getElementById('sample').addEventListener('click', () => { statusEl.textContent = ''; render(SAMPLE, false); });
+closeBtn.addEventListener('click', closeDay);
+document.getElementById('reopen').addEventListener('click', () => { night.hidden = true; });
+loadCarry();
 </script>
 </body>
 </html>
