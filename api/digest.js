@@ -33,12 +33,13 @@ Never give medical, legal or financial advice. If nothing actionable was said, r
         })
       }
     );
-        if (!r.ok) { console.error('Gemini error', r.status, await r.text()); return res.status(502).json({ error: 'busy' }); }
+         if (!r.ok) { const detail = (await r.text()).slice(0, 300); console.error('Gemini error', r.status, detail); return res.status(502).json({ error: 'busy', status: r.status, detail }); }
     const data = await r.json();
     const raw = data.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
     const out = JSON.parse(raw);
     return res.status(200).json({ items: out.items || [], to_text: out.to_text || [] });
-  } catch (e) {
-    return res.status(502).json({ error: 'busy' });
+   } catch (e) {
+    console.error('digest failed', e);
+    return res.status(502).json({ error: 'busy', detail: String(e).slice(0, 300) });
   }
 };
