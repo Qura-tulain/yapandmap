@@ -18,6 +18,12 @@
     transition:transform .2s, background .2s; }
   #talk.rec { background:var(--gold); color:var(--bg); transform:scale(1.08); }
   button.link { background:none; border:0; color:var(--gold); font:inherit; text-decoration:underline; padding:6px; }
+  #typebox { width:100%; max-width:420px; display:flex; flex-direction:column; gap:8px; align-items:flex-end; }
+  #typed { width:100%; background:var(--card); color:var(--ink); border:1px solid #2a241d;
+    border-radius:12px; padding:12px 14px; font:inherit; resize:vertical; }
+  #typed::placeholder { color:var(--mute); }
+  #mapit { border:1px solid var(--gold); background:transparent; color:var(--gold); font:inherit;
+    border-radius:999px; padding:8px 20px; }
   #out { width:100%; max-width:420px; text-align:left; display:flex; flex-direction:column; gap:14px; }
   .card { background:var(--card); border-radius:12px; padding:14px 16px; }
   .card h2 { margin:0 0 8px; font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); font-weight:400; }
@@ -38,11 +44,17 @@
   <h1>Yap &amp; Map</h1>
   <p>Hold the button and say everything on your mind.</p>
   <button id="talk">Hold to yap</button>
+  <div id="typebox">
+    <textarea id="typed" rows="3" maxlength="5000" placeholder="or type it here"></textarea>
+    <button id="mapit">Map it</button>
+  </div>
+  <button class="link" id="shot">or add a screenshot</button>
+  <input type="file" id="file" accept="image/*" hidden>
   <button class="link" id="sample">or try a sample ramble</button>
   <p id="status"></p>
   <div id="out"></div>
   <button id="close" hidden>Close the day</button>
-  <small>Your voice goes to Google's AI to make the list. Please don't say anything sensitive.</small>
+  <small>Your voice, text or screenshot goes to Google's AI to make the list. Please don't share anything sensitive or private chats.</small>
 
   <div id="night" hidden>
     <h2>Day closed.</h2>
@@ -58,6 +70,8 @@ const statusEl = document.getElementById('status');
 const out = document.getElementById('out');
 const closeBtn = document.getElementById('close');
 const night = document.getElementById('night');
+const typed = document.getElementById('typed');
+const fileEl = document.getElementById('file');
 let rec, chunks = [], stream, timer;
 const state = { items: [], to_text: [] };
 
@@ -93,6 +107,24 @@ async function toWav(blob) {
     v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
   }
   return buf;
+}
+
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const scale = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.8).split(',')[1]);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('bad image')); };
+    img.src = url;
+  });
 }
 
 function card(title, entries, interactive) {
@@ -183,7 +215,7 @@ function loadCarry() {
 
 async function start() {
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
-  catch (e) { statusEl.textContent = 'Microphone is blocked. Allow it in your browser settings.'; return; }
+  catch (e) { statusEl.textContent = 'Microphone is blocked. Allow it in your browser settings, or type instead.'; return; }
   rec = new MediaRecorder(stream); chunks = [];
   rec.ondataavailable = e => chunks.push(e.data);
   rec.onstop = async () => {
@@ -204,6 +236,24 @@ function stop() {
 btn.addEventListener('pointerdown', start);
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
 btn.addEventListener('contextmenu', e => e.preventDefault());
+
+document.getElementById('mapit').addEventListener('click', () => {
+  const t = typed.value.trim();
+  if (!t) { statusEl.textContent = 'Type something first.'; return; }
+  typed.value = '';
+  send({ text: t });
+});
+
+document.getElementById('shot').addEventListener('click', () => fileEl.click());
+fileEl.addEventListener('change', async () => {
+  const f = fileEl.files[0];
+  fileEl.value = '';
+  if (!f) return;
+  statusEl.textContent = 'Reading your screenshot...';
+  try { send({ image: await shrink(f) }); }
+  catch (e) { statusEl.textContent = 'Could not open that image. Try a PNG or JPG screenshot.'; }
+});
+
 document.getElementById('sample').addEventListener('click', () => { statusEl.textContent = ''; render(SAMPLE, false); });
 closeBtn.addEventListener('click', closeDay);
 document.getElementById('reopen').addEventListener('click', () => { night.hidden = true; });
