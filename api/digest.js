@@ -20,7 +20,7 @@ Never give medical, legal or financial advice. If nothing actionable was said, r
   if (text) parts.push({ text: 'Brain dump: ' + text });
   parts.push({ text: prompt });
 
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   try {
     const r = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
