@@ -5,64 +5,135 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Yap & Map</title>
 <style>
-  :root { --bg:#12100e; --ink:#f3e9d8; --gold:#d9a95b; --mute:#8d8374; }
+  :root { --bg:#12100e; --ink:#f3e9d8; --gold:#d9a95b; --mute:#8d8374; --card:#1c1814; }
   * { box-sizing: border-box; }
   body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink);
     font-family:Georgia,serif; display:flex; flex-direction:column;
-    align-items:center; justify-content:center; gap:24px; padding:24px; text-align:center; }
+    align-items:center; gap:20px; padding:32px 20px; text-align:center; }
   h1 { font-weight:400; margin:0; font-size:2rem; }
-  p { color:var(--mute); margin:0; }
-  #talk { width:160px; height:160px; border-radius:50%; border:2px solid var(--gold);
+  p { color:var(--mute); margin:0; max-width:34ch; }
+  #talk { width:150px; height:150px; border-radius:50%; border:2px solid var(--gold);
     background:transparent; color:var(--gold); font:inherit; font-size:1rem;
     touch-action:none; user-select:none; -webkit-user-select:none;
     transition:transform .2s, background .2s; }
   #talk.rec { background:var(--gold); color:var(--bg); transform:scale(1.08); }
-  audio { max-width:100%; }
+  button.link { background:none; border:0; color:var(--gold); font:inherit; text-decoration:underline; }
+  #out { width:100%; max-width:420px; text-align:left; display:flex; flex-direction:column; gap:14px; }
+  .card { background:var(--card); border-radius:12px; padding:14px 16px; }
+  .card h2 { margin:0 0 8px; font-size:.8rem; letter-spacing:.12em; text-transform:uppercase; color:var(--gold); font-weight:400; }
+  .card li { margin:6px 0; }
+  ul { margin:0; padding-left:18px; }
+  small { color:var(--mute); }
 </style>
 </head>
 <body>
   <h1>Yap &amp; Map</h1>
   <p>Hold the button and say everything on your mind.</p>
   <button id="talk">Hold to yap</button>
+  <button class="link" id="sample">or try a sample ramble</button>
   <p id="status"></p>
-  <audio id="player" controls hidden></audio>
+  <div id="out"></div>
+  <small>Your voice goes to Google's AI to make the list. Please don't say anything sensitive.</small>
 
 <script>
 const btn = document.getElementById('talk');
 const statusEl = document.getElementById('status');
-const player = document.getElementById('player');
-let rec, chunks = [], stream;
+const out = document.getElementById('out');
+let rec, chunks = [], stream, timer;
 
-async function start() {
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  } catch (e) {
-    statusEl.textContent = 'Microphone is blocked. Allow it in your browser settings.';
-    return;
-  }
-  rec = new MediaRecorder(stream);
-  chunks = [];
-  rec.ondataavailable = e => chunks.push(e.data);
-  rec.onstop = () => {
-    const blob = new Blob(chunks, { type: rec.mimeType });
-    player.src = URL.createObjectURL(blob);
-    player.hidden = false;
-    statusEl.textContent = 'Got it (' + Math.round(blob.size / 1024) + ' KB)';
-    stream.getTracks().forEach(t => t.stop());
-  };
-  rec.start();
-  btn.classList.add('rec');
-  statusEl.textContent = 'Listening...';
+const SAMPLE = {
+  items: [
+    { task: 'Submit the scholarship form', priority: 'urgent' },
+    { task: 'Finish the essay outline', priority: 'important' },
+    { task: 'Think about next semester courses', priority: 'later' }
+  ],
+  to_text: [{ person: 'Ayesha', about: 'Follow up on the notes from Tuesday' }]
+};
+
+function toB64(buf) {
+  let s = ''; const b = new Uint8Array(buf);
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
 }
 
+async function toWav(blob) {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const audio = await ctx.decodeAudioData(await blob.arrayBuffer());
+  const off = new OfflineAudioContext(1, Math.ceil(audio.duration * 16000), 16000);
+  const src = off.createBufferSource(); src.buffer = audio; src.connect(off.destination); src.start();
+  const data = (await off.startRendering()).getChannelData(0);
+  const buf = new ArrayBuffer(44 + data.length * 2), v = new DataView(buf);
+  const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + data.length * 2, true); w(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, data.length * 2, true);
+  for (let i = 0; i < data.length; i++) {
+    const s = Math.max(-1, Math.min(1, data[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return buf;
+}
+
+function card(title, rows) {
+  const c = document.createElement('div'); c.className = 'card';
+  const h = document.createElement('h2'); h.textContent = title; c.appendChild(h);
+  const ul = document.createElement('ul');
+  rows.forEach(t => { const li = document.createElement('li'); li.textContent = t; ul.appendChild(li); });
+  c.appendChild(ul); out.appendChild(c);
+}
+
+function render(d) {
+  out.innerHTML = '';
+  const groups = [['Urgent', 'urgent'], ['Important', 'important'], ['Later', 'later']];
+  let any = false;
+  groups.forEach(([label, key]) => {
+    const rows = d.items.filter(i => i.priority === key).map(i => i.task);
+    if (rows.length) { card(label, rows); any = true; }
+  });
+  if (d.to_text.length) { card('Who to text', d.to_text.map(t => t.person + ': ' + t.about)); any = true; }
+  statusEl.textContent = any ? '' : 'I could not find anything to do in that. Try again?';
+}
+
+async function send(payload) {
+  statusEl.textContent = 'Mapping your day...';
+  out.innerHTML = '';
+  try {
+    const r = await fetch('/api/digest', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+    });
+    if (!r.ok) throw new Error('busy');
+    render(await r.json());
+  } catch (e) {
+    statusEl.textContent = 'The AI is busy right now. Here is a sample of what you would get:';
+    render(SAMPLE);
+  }
+}
+
+async function start() {
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) { statusEl.textContent = 'Microphone is blocked. Allow it in your browser settings.'; return; }
+  rec = new MediaRecorder(stream); chunks = [];
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    const blob = new Blob(chunks, { type: rec.mimeType });
+    if (blob.size < 2000) { statusEl.textContent = 'Too short. Hold the button a bit longer.'; return; }
+    try { send({ audio: toB64(await toWav(blob)) }); }
+    catch (e) { statusEl.textContent = 'Could not read that recording. Try again.'; }
+  };
+  rec.start(); btn.classList.add('rec'); statusEl.textContent = 'Listening...';
+  timer = setTimeout(stop, 60000);
+}
 function stop() {
+  clearTimeout(timer);
   if (rec && rec.state === 'recording') rec.stop();
   btn.classList.remove('rec');
 }
-
 btn.addEventListener('pointerdown', start);
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => btn.addEventListener(ev, stop));
 btn.addEventListener('contextmenu', e => e.preventDefault());
+document.getElementById('sample').addEventListener('click', () => { statusEl.textContent = ''; render(SAMPLE); });
 </script>
 </body>
 </html>
